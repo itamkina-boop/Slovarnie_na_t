@@ -180,11 +180,11 @@ let bgImgW = 0;           // ширина не нужна, используем 
 (function(){
   const img=new Image();
   img.onload=()=>{
-    bgL1.style.backgroundImage="url('background.PNG')";
-    bgL2.style.backgroundImage="url('background.PNG')";
+    bgL1.style.backgroundImage="url('background.png')";
+    bgL2.style.backgroundImage="url('background.png')";
   };
   img.onerror=()=>{};      // нет файла — останется градиент + облака
-  img.src="background.PNG";
+  img.src="background.png";
 })();
 
 /* ====== ПРОКРУТКА ФОНА ====== */
