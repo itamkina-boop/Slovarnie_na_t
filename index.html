@@ -1,16 +1,530 @@
-<!doctype html>
-<html>
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Орфографический раннер</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { height:100%; font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif; overflow:hidden; background:#1a1a2e; }
+  #game { position:relative; width:100vw; height:100vh; overflow:hidden; user-select:none; }
+
+  /* ===== БЕСКОНЕЧНЫЙ ФОН: два слоя едут влево ===== */
+  #bg { position:absolute; inset:0; overflow:hidden;
+    background:linear-gradient(180deg,#87CEEB 0%,#a8d8a8 55%,#7cb87c 100%); }
+  .bgLayer { position:absolute; top:0; bottom:0; width:100%;
+    background-size:cover; background-position:center; will-change:transform; }
+
+  /* облака и солнце (видны, если нет картинки-фона) */
+  .cloud { position:absolute; font-size:46px; opacity:.9; will-change:transform; }
+  #sun { position:absolute; top:18px; right:24px; font-size:54px;
+    animation:spin 18s linear infinite; z-index:1; }
+  @keyframes spin { to{ transform:rotate(360deg);} }
+
+  .laneline { position:absolute; left:0; right:0; height:4px; background:rgba(255,255,255,.35); }
+  /* пунктирная анимация бега по дорожкам */
+  .dashes { position:absolute; left:0; right:0; height:6px; z-index:2;
+    background:repeating-linear-gradient(90deg, rgba(255,255,255,.55) 0 28px, transparent 28px 60px);
+    background-size:60px 6px; }
+
+  #wordBox {
+    position:absolute; top:12px; left:50%; transform:translateX(-50%);
+    background:rgba(0,0,0,.65); color:#fff; padding:10px 22px; border-radius:14px;
+    font-size:30px; font-weight:bold; letter-spacing:2px; z-index:20; white-space:nowrap;
+  }
+  #wordBox .blank { color:#ffd54f; }
+  #wordBox .filled-good { color:#2ecc71; }
+  #wordBox .filled-bad { color:#ff6b6b; }
+
+  #hud { position:absolute; top:12px; left:12px; z-index:20; color:#fff;
+    font-weight:bold; font-size:16px; text-shadow:0 1px 3px #000; line-height:1.5; }
+
+  #player {
+    position:absolute; z-index:15; width:64px; height:64px;
+    display:flex; align-items:center; justify-content:center; font-size:48px;
+    transition:top .12s ease; will-change:top;
+  }
+  /* бег: подпрыгивание */
+  #player.emoji { transform:scaleX(-1); animation:bounce .45s ease-in-out infinite; }
+  @keyframes bounce { 0%,100%{ transform:scaleX(-1) translateY(0);} 50%{ transform:scaleX(-1) translateY(-9px);} }
+  #player img { width:64px; height:64px; object-fit:contain; animation:bounceImg .45s ease-in-out infinite; }
+  @keyframes bounceImg { 0%,100%{ transform:translateY(0);} 50%{ transform:translateY(-9px);} }
+  #player.stumble { animation:shake .3s !important; }
+  @keyframes shake { 0%,100%{transform:scaleX(-1) translateX(0)} 25%{transform:scaleX(-1) translateX(8px) rotate(12deg)} 75%{transform:scaleX(-1) translateX(-8px) rotate(-12deg)} }
+
+  .letter {
+    position:absolute; z-index:14; width:54px; height:54px; border-radius:12px;
+    display:flex; align-items:center; justify-content:center;
+    font-size:30px; font-weight:bold; color:#fff;
+    background:#5a6acf; box-shadow:0 4px 10px rgba(0,0,0,.3); will-change:left;
+    animation:wobble 1.2s ease-in-out infinite;
+  }
+  @keyframes wobble { 0%,100%{ transform:rotate(-5deg);} 50%{ transform:rotate(5deg);} }
+  .letter.show-good { background:#2ecc71 !important; animation:none; }
+  .letter.show-bad { background:#e74c3c !important; animation:none; }
+
+  .pop { position:absolute; z-index:30; font-size:22px; font-weight:bold;
+    pointer-events:none; animation:rise 1s ease forwards; }
+  @keyframes rise { from{opacity:1;transform:translateY(0)} to{opacity:0;transform:translateY(-50px)} }
+
+  .screen {
+    position:absolute; inset:0; z-index:50; display:flex; flex-direction:column;
+    align-items:center; justify-content:center; text-align:center; padding:24px;
+    background:rgba(20,20,40,.92); color:#fff;
+  }
+  .screen h1 { font-size:30px; margin-bottom:12px; }
+  .screen p { font-size:17px; margin-bottom:8px; max-width:480px; line-height:1.5; }
+  .btn {
+    margin-top:18px; padding:14px 34px; font-size:20px; font-weight:bold;
+    border:none; border-radius:30px; background:#ffd54f; color:#222; cursor:pointer;
+    box-shadow:0 5px 0 #c8a417;
+  }
+  .btn:active { transform:translateY(4px); box-shadow:0 1px 0 #c8a417; }
+  .hidden { display:none; }
+  .hint { font-size:14px; opacity:.8; margin-top:14px; }
+
+  #progressWrap { position:absolute; bottom:10px; left:5%; width:90%; height:14px;
+    background:rgba(0,0,0,.35); border-radius:10px; z-index:20; overflow:hidden; }
+  #progressBar { height:100%; width:0%; background:linear-gradient(90deg,#ffd54f,#ff9800);
+    transition:width .3s; }
+  #finishFlag { position:absolute; right:6px; top:-4px; font-size:20px; z-index:21; }
+</style>
+</head>
 <body>
-  <div class="container">
-    <h1>hello, world</h1>
-    <hr>
-    <p>
-      <a href="#" class="btn btn-primary btn-lg" id="alert">alert</a>
-    </p>
+<div id="game">
+
+  <div id="bg">
+    <div class="bgLayer" id="bgL1"></div>
+    <div class="bgLayer" id="bgL2"></div>
+    <div id="sun">☀️</div>
+    <div class="cloud" id="cloud1" style="top:10%">☁️</div>
+    <div class="cloud" id="cloud2" style="top:22%">☁️</div>
+    <div class="cloud" id="cloud3" style="top:6%">☁️</div>
   </div>
 
-  <script src="vendor/jquery.min.js"></script>
-  <script src="vendor/bootstrap/js/bootstrap.min.js"></script>
-  <script src="script.js"></script>
+  <div id="startScreen" class="screen">
+    <h1>🏃 Орфографический раннер</h1>
+    <p>Беги и вставляй <b>правильные буквы</b> в слова!</p>
+    <p>🖥️ ПК: стрелки <b>↑ ↓</b> — менять дорожку.<br>📱 Телефон: <b>свайп</b> вверх/вниз или <b>тап</b> по дорожке.</p>
+    <button class="btn" onclick="startGame(false)">Старт ▶</button>
+    <div class="hint">Реши сам, какая буква правильная — наезжай на неё!</div>
+  </div>
+
+  <div id="endScreen" class="screen hidden">
+    <h1 id="endTitle">🏁 Финиш!</h1>
+    <p id="endText"></p>
+    <button class="btn" id="endBtn" onclick="startGame(false)">Играть снова 🔄</button>
+  </div>
+
+  <div id="hud"></div>
+  <div id="wordBox"></div>
+  <div id="player" class="emoji">🏃</div>
+
+  <div id="progressWrap"><div id="progressBar"></div><div id="finishFlag">🏁</div></div>
+</div>
+
+<script>
+/* ====== ДАННЫЕ СЛОВ (27) ====== */
+const WORDS = [
+  {w:"тал_нт", goods:["а"], bads:["о"]},
+  {w:"тал_нтливый", goods:["а"], bads:["о"]},
+  {w:"т_ория", goods:["е"], bads:["и"]},
+  {w:"т_оретический", goods:["е"], bads:["и"]},
+  {w:"т_рр_тория", goods:["е","и"], bads:["и","е"]},
+  {w:"т_рр_ториальный", goods:["е","и"], bads:["и","е"]},
+  {w:"т_ржество", goods:["о"], bads:["а"]},
+  {w:"т_ржественный", goods:["о"], bads:["а"]},
+  {w:"тр_диция", goods:["а"], bads:["о"]},
+  {w:"тр_диционный", goods:["а"], bads:["о"]},
+  {w:"тр_ф_рет", goods:["а","а"], bads:["о","о"]},
+  {w:"тр_фаретный", goods:["а"], bads:["о"]},
+  {w:"тр_вога", goods:["е"], bads:["и"]},
+  {w:"тр_вожный", goods:["е"], bads:["и"]},
+  {w:"тр_вожить", goods:["е"], bads:["и"]},
+  {w:"тр_мвай", goods:["а"], bads:["о"]},
+  {w:"тр_мвайный", goods:["а"], bads:["о"]},
+  {w:"тр_ллейбус", goods:["о"], bads:["а"]},
+  {w:"тр_ллейбусный", goods:["о"], bads:["а"]},
+  {w:"тр_стник", goods:["о"], bads:["а"]},
+  {w:"тр_стниковый", goods:["о"], bads:["а"]},
+  {w:"тр_туар", goods:["о"], bads:["а"]},
+  {w:"ун_верситет", goods:["и"], bads:["е"]},
+  {w:"ун_верситетский", goods:["и"], bads:["е"]},
+  {w:"ун_кальный", goods:["и"], bads:["е"]},
+  {w:"ун_чтожить", goods:["и"], bads:["е"]},
+  {w:"утр_мбовать", goods:["а"], bads:["о"]},
+];
+
+const game=document.getElementById('game');
+const playerEl=document.getElementById('player');
+const wordBox=document.getElementById('wordBox');
+const hud=document.getElementById('hud');
+const progressBar=document.getElementById('progressBar');
+const startScreen=document.getElementById('startScreen');
+const endScreen=document.getElementById('endScreen');
+const endTitle=document.getElementById('endTitle');
+const endText=document.getElementById('endText');
+const bgL1=document.getElementById('bgL1');
+const bgL2=document.getElementById('bgL2');
+
+/* ====== КАРТИНКА ИГРОКА (заглушка-эмодзи если нет файла) ====== */
+(function(){
+  const img=new Image();
+  img.onload=()=>{ playerEl.classList.remove('emoji'); playerEl.innerHTML=''; const i=img.cloneNode(); playerEl.appendChild(i);};
+  img.onerror=()=>{};
+  img.src="player.png";
+})();
+
+/* ====== ФОН: подключаем картинку в оба слоя, если есть файл ====== */
+let bgImgW = 0;           // ширина не нужна, используем 100% ширины экрана
+(function(){
+  const img=new Image();
+  img.onload=()=>{
+    bgL1.style.backgroundImage="url('background.PNG')";
+    bgL2.style.backgroundImage="url('background.PNG')";
+  };
+  img.onerror=()=>{};      // нет файла — останется градиент + облака
+  img.src="background.PNG";
+})();
+
+/* ====== ПРОКРУТКА ФОНА ====== */
+let bgX=0;                  // смещение фона
+function layoutBg(){
+  const W=game.clientWidth;
+  bgL1.style.width=W+'px';
+  bgL2.style.width=W+'px';
+  bgL2.style.left=W+'px';  // второй слой стоит сразу за первым
+}
+function scrollBg(){
+  const W=game.clientWidth;
+  // фон едет медленнее букв — параллакс
+  bgX -= speed*0.6;
+  if(bgX <= -W) bgX += W;
+  bgL1.style.transform=`translateX(${bgX}px)`;
+  bgL2.style.transform=`translateX(${bgX}px)`;
+}
+
+/* ====== ОБЛАКА (своя скорость) ====== */
+const clouds=[
+  {el:document.getElementById('cloud1'), x:0,   sp:0.4},
+  {el:document.getElementById('cloud2'), x:300, sp:0.25},
+  {el:document.getElementById('cloud3'), x:650, sp:0.55},
+];
+function scrollClouds(){
+  const W=game.clientWidth;
+  for(const c of clouds){
+    c.x -= c.sp*(speed*0.5+1);
+    if(c.x < -80) c.x = W + 60;
+    c.el.style.left=c.x+'px';
+  }
+}
+
+/* ====== ДОРОЖКИ (бегущие пунктиры) ====== */
+let dashEls=[];
+let dashOffset=0;
+
+/* ====== СОСТОЯНИЕ ====== */
+const LANES=3;
+let lanePos=[];
+let playerLane=1;
+let score=0, streak=0;
+let queue=[];
+let mistakes=[];
+let current=null;
+let blankIndex=0;
+let filledLetters=[];
+let wordHadMistake=false;
+let letters=[];
+let speed=3;
+let running=false;
+let isMistakeRound=false;
+let totalToFinish=0, finishedCount=0;
+let rafId=null;
+let locked=false;
+
+function computeLanes(){
+  const h=game.clientHeight;
+  const roadTop=h*0.40;
+  const roadH=h*0.60;
+  lanePos=[];
+  for(let i=0;i<LANES;i++) lanePos.push(roadTop + roadH*((i+0.5)/LANES));
+  drawLaneLines(roadTop, roadH);
+  layoutBg();
+  // инициализируем облака по ширине
+  const W=game.clientWidth;
+  clouds[0].x=W*0.1; clouds[1].x=W*0.45; clouds[2].x=W*0.8;
+}
+function drawLaneLines(roadTop, roadH){
+  document.querySelectorAll('.laneline').forEach(e=>e.remove());
+  document.querySelectorAll('.dashes').forEach(e=>e.remove());
+  dashEls=[];
+  // разделительные линии
+  for(let i=1;i<LANES;i++){
+    const line=document.createElement('div');
+    line.className='laneline';
+    line.style.top=(roadTop + roadH*(i/LANES))+'px';
+    game.appendChild(line);
+  }
+  // бегущие пунктиры по центру каждой дорожки
+  for(let i=0;i<LANES;i++){
+    const d=document.createElement('div');
+    d.className='dashes';
+    d.style.top=(roadTop + roadH*((i+0.5)/LANES) - 3)+'px';
+    game.appendChild(d);
+    dashEls.push(d);
+  }
+}
+function scrollDashes(){
+  dashOffset -= speed;
+  if(dashOffset <= -60) dashOffset += 60;
+  for(const d of dashEls) d.style.backgroundPosition=dashOffset+'px 0';
+}
+
+function shuffle(a){ for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]];} return a;}
+
+/* ====== ЗАПУСК ====== */
+function startGame(mistakeRound){
+  endScreen.classList.add('hidden');
+  startScreen.classList.add('hidden');
+  computeLanes();
+  if(!mistakeRound) score=0;
+  streak=0;
+  isMistakeRound=mistakeRound;
+  letters.forEach(l=>l.el.remove());
+  letters=[];
+  playerLane=1;
+  locked=false;
+
+  speed = mistakeRound ? 3.5 : 3;
+
+  if(mistakeRound){
+    queue=shuffle([...mistakes]);
+    mistakes=[];
+  } else {
+    queue=shuffle(WORDS.map(o=>({...o, goods:[...o.goods], bads:[...o.bads]})));
+    mistakes=[];
+  }
+  totalToFinish=queue.length;
+  finishedCount=0;
+
+  running=true;
+  setPlayerY();
+  nextWord();
+  if(rafId) cancelAnimationFrame(rafId);
+  loop();
+}
+
+/* ====== ОТРИСОВКА СЛОВА ====== */
+function renderWord(){
+  let bi=-1;
+  let html='';
+  for(const ch of current.w){
+    if(ch==='_'){
+      bi++;
+      if(filledLetters[bi]!==undefined){
+        const cls = filledLetters[bi].good ? 'filled-good' : 'filled-bad';
+        html+=`<span class="${cls}">${filledLetters[bi].ch}</span>`;
+      } else if(bi===blankIndex){
+        html+=`<span class="blank">_</span>`;
+      } else {
+        html+=`<span class="blank" style="opacity:.4">_</span>`;
+      }
+    } else {
+      html+=ch;
+    }
+  }
+  wordBox.innerHTML=html;
+}
+
+/* ====== СЛЕДУЮЩЕЕ СЛОВО ====== */
+function nextWord(){
+  letters.forEach(l=>l.el.remove());
+  letters=[];
+  if(queue.length===0) return endGame();
+  current=queue.shift();
+  blankIndex=0;
+  filledLetters=[];
+  wordHadMistake=false;
+  renderWord();
+  spawnLetters();
+  updateHUD();
+}
+
+/* ====== СОЗДАНИЕ БУКВ ====== */
+function spawnLetters(){
+  letters.forEach(l=>l.el.remove());
+  letters=[];
+  locked=false;
+
+  const good=current.goods[blankIndex];
+  const bad=current.bads[blankIndex];
+  let choices=[good, bad];
+  while(choices.length<LANES) choices.push(bad);
+  choices=shuffle(choices.slice(0,LANES));
+  const goodLane=choices.indexOf(good);
+
+  const startX=game.clientWidth + 40;
+  choices.forEach((ch,laneIdx)=>{
+    const el=document.createElement('div');
+    el.className='letter';
+    el.textContent=ch;
+    el.style.left=startX+'px';
+    el.style.top=(lanePos[laneIdx]-27)+'px';
+    game.appendChild(el);
+    letters.push({el, x:startX, lane:laneIdx, ch, isGood:(laneIdx===goodLane), hit:false});
+  });
+}
+
+/* ====== ИГРОК ====== */
+function setPlayerY(){
+  playerEl.style.top=(lanePos[playerLane]-32)+'px';
+  playerEl.style.left=(game.clientWidth*0.14)+'px';
+}
+function setPlayerLane(n){
+  if(locked) return;
+  playerLane=Math.max(0,Math.min(LANES-1,n));
+  setPlayerY();
+}
+
+function updateHUD(){
+  hud.innerHTML=`⭐ Очки: ${score}<br>🔥 Серия: ${streak}`;
+  const prog=totalToFinish?(finishedCount/totalToFinish*100):0;
+  progressBar.style.width=prog+'%';
+}
+
+function popText(txt,color,x,y){
+  const p=document.createElement('div');
+  p.className='pop'; p.textContent=txt; p.style.color=color;
+  p.style.left=x+'px'; p.style.top=y+'px';
+  game.appendChild(p);
+  setTimeout(()=>p.remove(),1000);
+}
+
+/* ====== СБОР БУКВЫ ====== */
+function pickLetter(letterObj){
+  if(locked) return;
+  locked=true;
+  const px=game.clientWidth*0.14;
+  const py=lanePos[playerLane]-60;
+
+  const isGood=letterObj.isGood;
+  letterObj.el.classList.add(isGood?'show-good':'show-bad');
+  filledLetters[blankIndex]={ch:current.goods[blankIndex], good:isGood};
+  if(!isGood) filledLetters[blankIndex]={ch:current.goods[blankIndex], good:false};
+
+  renderWord();
+
+  if(isGood){
+    score+=10; streak++;
+    popText('+10 ✅','#2ecc71',px,py);
+  } else {
+    wordHadMistake=true;
+    streak=0;
+    speed=Math.max(2.5, speed-0.5);
+    playerEl.classList.add('stumble');
+    setTimeout(()=>playerEl.classList.remove('stumble'),300);
+    popText('Верно: '+current.goods[blankIndex],'#ff6b6b',px,py);
+  }
+  updateHUD();
+
+  setTimeout(()=>{
+    letters.forEach(l=>l.el.remove());
+    letters=[];
+    blankIndex++;
+    if(blankIndex < current.goods.length){
+      renderWord();
+      setTimeout(()=>{ spawnLetters(); }, 250);
+    } else {
+      finishedCount++;
+      if(wordHadMistake && !mistakes.find(m=>m.w===current.w)){
+        mistakes.push({...current, goods:[...current.goods], bads:[...current.bads]});
+      }
+      if(isGood && !wordHadMistake){
+        speed=Math.min(7, speed+0.2);
+      }
+      updateHUD();
+      nextWord();
+    }
+  }, 650);
+}
+
+/* ====== ЦИКЛ ====== */
+function loop(){
+  if(!running) return;
+
+  // фоновые анимации
+  scrollBg();
+  scrollClouds();
+  scrollDashes();
+
+  const px=game.clientWidth*0.14;
+  if(!locked){
+    for(const L of letters){
+      if(L.hit) continue;
+      L.x-=speed;
+      L.el.style.left=L.x+'px';
+      if(L.x<=px+30 && L.x>=px-40){
+        if(L.lane===playerLane){
+          L.hit=true;
+          pickLetter(L);
+          break;
+        }
+      }
+      if(L.x < px-60 && L.isGood && !L.hit){
+        L.hit=true;
+        pickLetter({el:L.el, isGood:false, ch:L.ch, lane:L.lane});
+        break;
+      }
+    }
+  }
+  rafId=requestAnimationFrame(loop);
+}
+
+/* ====== КОНЕЦ ====== */
+function endGame(){
+  running=false;
+
+  if(rafId) cancelAnimationFrame(rafId);
+  progressBar.style.width='100%';
+
+  if(mistakes.length>0){
+    endTitle.textContent= isMistakeRound ? 'Ещё разок! 💪' : '🏁 Все слова пройдены!';
+    endText.innerHTML=`⭐ Очки: <b>${score}</b><br><br>
+      Слова на повтор: <b>${mistakes.length}</b> 📚<br>Закрепим их!`;
+    document.getElementById('endBtn').textContent='Работа над ошибками 💪';
+    document.getElementById('endBtn').onclick=()=>startGame(true);
+  } else {
+    endTitle.textContent='🏆 Победа!';
+    endText.innerHTML=`Все слова пройдены без ошибок!<br>⭐ Итоговые очки: <b>${score}</b><br><br>Ты отлично знаешь правописание! 🎉`;
+    document.getElementById('endBtn').textContent='Играть снова 🔄';
+    document.getElementById('endBtn').onclick=()=>startGame(false);
+  }
+  endScreen.classList.remove('hidden');
+}
+
+/* ====== УПРАВЛЕНИЕ ====== */
+document.addEventListener('keydown',e=>{
+  if(!running) return;
+  if(e.key==='ArrowUp'){ setPlayerLane(playerLane-1); e.preventDefault();}
+  if(e.key==='ArrowDown'){ setPlayerLane(playerLane+1); e.preventDefault();}
+});
+let touchStartY=null;
+game.addEventListener('touchstart',e=>{ touchStartY=e.touches[0].clientY; },{passive:true});
+game.addEventListener('touchend',e=>{
+  if(!running||touchStartY===null) return;
+  const endY=e.changedTouches[0].clientY;
+  const dy=endY-touchStartY;
+  if(Math.abs(dy)>30){
+    if(dy<0) setPlayerLane(playerLane-1); else setPlayerLane(playerLane+1);
+  } else {
+    let best=0,bd=1e9;
+    lanePos.forEach((y,i)=>{const d=Math.abs(y-endY); if(d<bd){bd=d;best=i;}});
+    setPlayerLane(best);
+  }
+  touchStartY=null;
+},{passive:true});
+
+window.addEventListener('resize',()=>{ computeLanes(); setPlayerY(); });
+</script>
 </body>
 </html>
